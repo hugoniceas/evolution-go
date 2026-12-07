@@ -147,10 +147,34 @@ http://localhost:8080/swagger/index.html
 |---|---|---|
 | `POST` | `/instance/create` | Create WhatsApp instance |
 | `GET` | `/instance/{name}/qrcode` | Get QR code for pairing |
-| `POST` | `/message/sendText` | Send text message |
+| `POST` | `/send/text` | Send text message |
 | `POST` | `/message/sendMedia` | Send media message |
 | `GET` | `/instance/{name}/status` | Get instance status |
 | `DELETE` | `/instance/{name}` | Delete instance |
+
+### Quote a text message from another group
+
+Send this JSON body to `POST /send/text`. Use the destination group JID in `number` and the reply in `text`.
+
+```json
+{
+  "number": "120363000000001@g.us",
+  "text": "Thanks for the update.",
+  "quoted": {
+    "messageId": "3EB0FAED5F6492D35F7A7B",
+    "participant": "5511999999999@s.whatsapp.net",
+    "remoteJid": "120363000000002@g.us",
+    "text": "The meeting starts at 10."
+  }
+}
+```
+
+Use the original message ID and its sender's JID in `quoted.messageId` and
+`quoted.participant`. The two optional fields are `quoted.remoteJid` for the
+source group JID and `quoted.text` for the original text to include in the quote
+preview. For a reply in the same chat, omit `quoted.remoteJid`. Existing
+requests with only `messageId` and `participant` still send an empty quote
+preview. Omit `quoted` to send without a quote.
 
 ---
 

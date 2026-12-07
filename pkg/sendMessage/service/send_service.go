@@ -70,6 +70,8 @@ type SendDataStruct struct {
 	MediaHandle     string
 	AdditionalNodes *[]waBinary.Node
 	ForwardingScore *uint32
+	quotedText      string
+	quotedRemoteJID string
 }
 
 type QuotedStruct struct {
@@ -77,16 +79,22 @@ type QuotedStruct struct {
 	Participant string `json:"participant"`
 }
 
+type TextQuotedStruct struct {
+	QuotedStruct
+	RemoteJID string `json:"remoteJid,omitempty"`
+	Text      string `json:"text,omitempty"`
+}
+
 type TextStruct struct {
-	Number          string       `json:"number"`
-	Text            string       `json:"text"`
-	Id              string       `json:"id"`
-	Delay           int32        `json:"delay"`
-	MentionedJID    []string     `json:"mentionedJid"`
-	MentionAll      bool         `json:"mentionAll"`
-	FormatJid       *bool        `json:"formatJid,omitempty"`
-	Quoted          QuotedStruct `json:"quoted"`
-	ForwardingScore *uint32      `json:"forwardingScore,omitempty"`
+	Number          string           `json:"number"`
+	Text            string           `json:"text"`
+	Id              string           `json:"id"`
+	Delay           int32            `json:"delay"`
+	MentionedJID    []string         `json:"mentionedJid"`
+	MentionAll      bool             `json:"mentionAll"`
+	FormatJid       *bool            `json:"formatJid,omitempty"`
+	Quoted          TextQuotedStruct `json:"quoted"`
+	ForwardingScore *uint32          `json:"forwardingScore,omitempty"`
 }
 
 type LinkStruct struct {
@@ -605,6 +613,21 @@ func (s *sendService) SendText(data *TextStruct, instance *instance_model.Instan
 	return s.sendTextWithRetry(data, instance, 3) // 3 tentativas máximas
 }
 
+func (data *TextStruct) sendData() *SendDataStruct {
+	return &SendDataStruct{
+		Id:              data.Id,
+		Number:          data.Number,
+		Quoted:          data.Quoted.QuotedStruct,
+		quotedText:      data.Quoted.Text,
+		quotedRemoteJID: data.Quoted.RemoteJID,
+		Delay:           data.Delay,
+		MentionAll:      data.MentionAll,
+		MentionedJID:    data.MentionedJID,
+		FormatJid:       data.FormatJid,
+		ForwardingScore: data.ForwardingScore,
+	}
+}
+
 func (s *sendService) sendTextWithRetry(data *TextStruct, instance *instance_model.Instance, maxRetries int) (*MessageSendStruct, error) {
 	for attempt := 1; attempt <= maxRetries; attempt++ {
 		s.loggerWrapper.GetLogger(instance.Id).LogInfo("[%s] SendText attempt %d/%d", instance.Id, attempt, maxRetries)
@@ -623,16 +646,7 @@ func (s *sendService) sendTextWithRetry(data *TextStruct, instance *instance_mod
 			},
 		}
 
-		message, err := s.SendMessage(instance, msg, "ExtendedTextMessage", &SendDataStruct{
-			Id:              data.Id,
-			Number:          data.Number,
-			Quoted:          data.Quoted,
-			Delay:           data.Delay,
-			MentionAll:      data.MentionAll,
-			MentionedJID:    data.MentionedJID,
-			FormatJid:       data.FormatJid,
-			ForwardingScore: data.ForwardingScore,
-		})
+		message, err := s.SendMessage(instance, msg, "ExtendedTextMessage", data.sendData())
 
 		if err != nil {
 			// Check if it's a client disconnection error
@@ -2385,15 +2399,21 @@ func (s *sendService) SendMessage(instance *instance_model.Instance, msg *waE2E.
 	}
 
 	isMedia := false
+	quotedContext := &waE2E.ContextInfo{
+		StanzaID:      proto.String(data.Quoted.MessageID),
+		Participant:   proto.String(data.Quoted.Participant),
+		QuotedMessage: &waE2E.Message{Conversation: proto.String("")},
+	}
 
 	if data.Quoted.MessageID != "" {
 		switch messageType {
 		case "ExtendedTextMessage":
-			msg.ExtendedTextMessage.ContextInfo = &waE2E.ContextInfo{
-				StanzaID:      proto.String(data.Quoted.MessageID),
-				Participant:   proto.String(data.Quoted.Participant),
-				QuotedMessage: &waE2E.Message{Conversation: proto.String("")},
+			quotedContext.QuotedMessage.Conversation = proto.String(data.quotedText)
+			if data.quotedRemoteJID != "" && data.quotedRemoteJID != recipient.String() {
+				quotedContext.RemoteJID = proto.String(data.quotedRemoteJID)
 			}
+			// The outbound context also receives mentions and forwarding metadata below.
+			msg.ExtendedTextMessage.ContextInfo = proto.CloneOf(quotedContext)
 		case "ImageMessage":
 			msg.ImageMessage.ContextInfo = &waE2E.ContextInfo{
 				StanzaID:      proto.String(data.Quoted.MessageID),
@@ -2792,13 +2812,9 @@ func (s *sendService) SendMessage(instance *instance_model.Instance, msg *waE2E.
 	}
 
 	messageSent := &MessageSendStruct{
-		Info:    messageInfo,
-		Message: msg,
-		MessageContextInfo: &waE2E.ContextInfo{
-			StanzaID:      proto.String(data.Quoted.MessageID),
-			Participant:   proto.String(data.Quoted.Participant),
-			QuotedMessage: &waE2E.Message{Conversation: proto.String("")},
-		},
+		Info:               messageInfo,
+		Message:            msg,
+		MessageContextInfo: quotedContext,
 	}
 
 	postMap := make(map[string]interface{})
